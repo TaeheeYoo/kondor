@@ -15,7 +15,13 @@ import (
 //go:embed balancer_bpfel.o
 var bpfELFBytes []byte
 
-const pinBase = "/sys/fs/bpf/kondor"
+const pinRoot = "/sys/fs/bpf/kondor"
+
+// pinDir is where an interface's program and maps are pinned: its own, so a
+// kondor for each of several interfaces can run.
+func pinDir(ifName string) string {
+	return filepath.Join(pinRoot, ifName)
+}
 
 func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 	tmp, err := os.CreateTemp("", "kondor-bpf-*.o")
@@ -31,6 +37,7 @@ func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 	}
 	tmp.Close()
 
+	pinBase := pinDir(ifName)
 	os.MkdirAll(pinBase, 0700)
 
 	out, err := exec.Command("bpftool", "prog", "loadall",
@@ -44,7 +51,7 @@ func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 	objs.BalancerIngress, err = ebpf.LoadPinnedProgram(
 		filepath.Join(pinBase, "balancer_ingress"), nil)
 	if err != nil {
-		cleanupPins()
+		cleanupPins(ifName)
 		return fmt.Errorf("open pinned prog: %w", err)
 	}
 
@@ -66,7 +73,7 @@ func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 		*me.dest, err = ebpf.LoadPinnedMap(
 			filepath.Join(pinBase, me.name), nil)
 		if err != nil {
-			cleanupPins()
+			cleanupPins(ifName)
 			return fmt.Errorf("open pinned map %s: %w", me.name, err)
 		}
 	}
@@ -79,7 +86,7 @@ func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 		Flags:     link.XDPOffloadMode,
 	})
 	if err != nil {
-		cleanupPins()
+		cleanupPins(ifName)
 		objs.Close()
 		return fmt.Errorf("attach XDP: %w", err)
 	}
@@ -90,7 +97,8 @@ func (m *Manager) attachOffload(ifName string, ifIndex int) error {
 	return nil
 }
 
-func cleanupPins() {
+func cleanupPins(ifName string) {
+	pinBase := pinDir(ifName)
 	entries, err := os.ReadDir(pinBase)
 	if err != nil {
 		return
@@ -99,4 +107,5 @@ func cleanupPins() {
 		os.Remove(filepath.Join(pinBase, e.Name()))
 	}
 	os.Remove(pinBase)
+	os.Remove(pinRoot)
 }
