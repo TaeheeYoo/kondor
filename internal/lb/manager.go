@@ -121,7 +121,7 @@ func (m *Manager) Close() error {
 		m.objs.Close()
 	}
 	if m.offload {
-		cleanupPins()
+		cleanupPins(m.ifName)
 	}
 	return nil
 }
